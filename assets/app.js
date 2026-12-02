@@ -2021,6 +2021,34 @@ function labelLevel(s) {
   var m = /(?:^|[^0-9])L([1-6])(?![0-9])/i.exec(String(s || ''));
   return m ? 'L' + m[1].toUpperCase() : '';
 }
+// ===== 统一标签规范化 key（命名变体问题的唯一入口）=====
+// 兼容：全/半角括号、全/半角空格、等级在括号前或后、紧贴专业名（IPL2）、
+//       专业前缀漂移（长名-短名）、种类同义词（实战/项目|实战认证|业绩 → J）。
+// 返回 "专业短名|等级|种类码"，种类码 T=理论 P=实操 J=实战/项目 ''=认证整标签。
+// 等级与种类都进 key，杜绝 L2/L3、理论/实操 串档。
+function tagKey(s) {
+  s = String(s || '').trim();
+  if (!s) return '';
+  s = s.replace(/[（]/g, '(').replace(/[）]/g, ')')
+       .replace(/[＋]/g, '+').replace(/[／]/g, '/')
+       .replace(/[\u3000\u00A0]/g, ' ');
+  s = s.replace(/\s+/g, '');                                  // 去所有空格（含全角）
+  var lv = labelLevel(s);                                     // 先取等级
+  var core = s.replace(/(?<![0-9])L[1-6](?![0-9])/gi, '');   // 再去等级（任意位置）
+  var kind = '';
+  var km = /\(([^)]*)\)/.exec(core);
+  if (km) {
+    var k = km[1];
+    if (/理论/.test(k)) kind = 'T';
+    else if (/实操/.test(k)) kind = 'P';
+    else if (/实战|项目|业绩/.test(k)) kind = 'J';
+    core = core.replace(km[0], '');
+  }
+  core = core.replace(/\([^)]*\)/g, '');                      // 残余括号清理
+  if (core.indexOf('-') >= 0) core = core.split('-').pop();   // 专业前缀漂移：取短名
+  if (!core) return '';
+  return core + '|' + lv + '|' + kind;
+}
 var PERSON_BY_CODE = {};
 function buildPersonIndex() {
   PERSON_BY_CODE = {};
@@ -2048,7 +2076,8 @@ function personTags(p) {
       lvl: pl ? pl.lvl : '',
       key: canonPro(l3),
       cat: CAT_NAMES[t[9]] || '认证',
-      norm: normLabel(l3)
+      norm: normLabel(l3),
+      tk: tagKey(l3)
     };
   });
 }
@@ -2056,12 +2085,14 @@ function personTags(p) {
 // 例：人员持有 5G定制网L1，规则三级标签为 客户网络产品及业务交付运营-5G定制网L1
 function findRuleByCertName(name) {
   if (!name) return null;
-  var n = normLabel(name), lv = labelLevel(name);
+  var n = normLabel(name), lv = labelLevel(name), tk = tagKey(name);
   for (var i = 0; i < CERT_RULES.length; i++) {
     var t = CERT_RULES[i][3] || '';
     if (t === name || t.indexOf('-' + name) >= 0 || t.endsWith(name)) return CERT_RULES[i];
     // 兼容命名变体：子标签「IPL2」↔ 规则「IP L2」（空格差异），且等级必须一致
     if (n && lv && normLabel(t) === n && labelLevel(t) === lv) return CERT_RULES[i];
+    // 统一规范化兜底：全半角括号、等级位置、前缀漂移、种类同义词（等级/种类已在 key 内校验）
+    if (tk && tagKey(t) === tk) return CERT_RULES[i];
   }
   return null;
 }
@@ -2082,9 +2113,9 @@ function computeGuide(p) {
       // 再用规范化 key 匹配（处理带后缀/前缀漂移）
       var key = canonPro(reqLabel);
       if (key && t.key === key) return true;
-      // 最后按「去等级+去空格」归一匹配，兼容「IP（理论）L3」↔「IP L3（理论）」；等级必须一致
-      var rn = normLabel(reqLabel), rlv = labelLevel(reqLabel);
-      return !!(rn && rlv && t.norm === rn && labelLevel(t.l3) === rlv);
+      // 统一规范化兜底：兼容全半角括号、等级前后位置、前缀漂移、种类同义词（等级/种类已在 key 内校验）
+      var rtk = tagKey(reqLabel);
+      return !!(rtk && t.tk === rtk);
     });
   }
   // ruleKeys: 因持有「认证/理论/实操/实战」标签而需要关注的认证（key 沿用 RULE_BY_KEY 原始 key，便于回查规则）
@@ -2107,8 +2138,8 @@ function computeGuide(p) {
             if (lab === t.l3) return true;                       // 完整标签名精确匹配
             var key = canonPro(lab);
             if (key && key === t.key) return true;                // 非空规范化 key 匹配
-            var rn = normLabel(lab), rlv = labelLevel(lab);
-            return !!(rn && rlv && t.norm === rn && labelLevel(t.l3) === rlv); // 命名变体兜底
+            var ltk = tagKey(lab);
+            return !!(ltk && t.tk === ltk);                       // 统一规范化兜底
           })) { ruleKeys[k] = true; break; }
       }
     }
