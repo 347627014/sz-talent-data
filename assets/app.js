@@ -2017,6 +2017,10 @@ function normLabel(s) {
   s = s.replace(/\s+([（(])/g, '$1');                        // 括号前多余空格
   return s.trim();
 }
+function labelLevel(s) {
+  var m = /(?:^|[^0-9])L([1-6])(?![0-9])/i.exec(String(s || ''));
+  return m ? 'L' + m[1].toUpperCase() : '';
+}
 var PERSON_BY_CODE = {};
 function buildPersonIndex() {
   PERSON_BY_CODE = {};
@@ -2052,9 +2056,12 @@ function personTags(p) {
 // 例：人员持有 5G定制网L1，规则三级标签为 客户网络产品及业务交付运营-5G定制网L1
 function findRuleByCertName(name) {
   if (!name) return null;
+  var n = normLabel(name), lv = labelLevel(name);
   for (var i = 0; i < CERT_RULES.length; i++) {
     var t = CERT_RULES[i][3] || '';
     if (t === name || t.indexOf('-' + name) >= 0 || t.endsWith(name)) return CERT_RULES[i];
+    // 兼容命名变体：子标签「IPL2」↔ 规则「IP L2」（空格差异），且等级必须一致
+    if (n && lv && normLabel(t) === n && labelLevel(t) === lv) return CERT_RULES[i];
   }
   return null;
 }
@@ -2074,7 +2081,10 @@ function computeGuide(p) {
       if (t.l3 === reqLabel) return true;
       // 再用规范化 key 匹配（处理带后缀/前缀漂移）
       var key = canonPro(reqLabel);
-      return key && t.key === key;
+      if (key && t.key === key) return true;
+      // 最后按「去等级+去空格」归一匹配，兼容「IP（理论）L3」↔「IP L3（理论）」；等级必须一致
+      var rn = normLabel(reqLabel), rlv = labelLevel(reqLabel);
+      return !!(rn && rlv && t.norm === rn && labelLevel(t.l3) === rlv);
     });
   }
   // ruleKeys: 因持有「认证/理论/实操/实战」标签而需要关注的认证（key 沿用 RULE_BY_KEY 原始 key，便于回查规则）
@@ -2096,7 +2106,9 @@ function computeGuide(p) {
             if (!lab) return false;
             if (lab === t.l3) return true;                       // 完整标签名精确匹配
             var key = canonPro(lab);
-            return key && key === t.key;                          // 非空规范化 key 匹配
+            if (key && key === t.key) return true;                // 非空规范化 key 匹配
+            var rn = normLabel(lab), rlv = labelLevel(lab);
+            return !!(rn && rlv && t.norm === rn && labelLevel(t.l3) === rlv); // 命名变体兜底
           })) { ruleKeys[k] = true; break; }
       }
     }
